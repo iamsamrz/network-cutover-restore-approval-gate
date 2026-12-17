@@ -1,0 +1,67 @@
+name: Tests
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.14']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+
+  two-site-demo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.9'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-baseline-promoter
+          ref: c2f5e7c188fbc65d6959a31ec522611537a6b3ef # v1.0.0
+          path: upstream/promoter
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-regression-comparator
+          ref: a2b05c7a6cbb47d889d483c77a65d4cdd15147f3 # v1.0.0
+          path: upstream/comparator
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-baseline-restore-guard
+          ref: e20ec01c3e52c83d0b7eb9cacfe10bb3efc5558e # v1.0.0
+          path: upstream/guard
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-restore-impact-analyzer
+          ref: f552092b004b7870ed20a02c61d387f39883d55b # v1.0.0
+          path: upstream/analyzer
+          persist-credentials: false
+      - name: Verify the four two-site approval decisions
+        run: |
+          python examples/two_site.py --analyzer upstream/analyzer/analyzer.py \
+            --promoter upstream/promoter/promoter.py --comparator upstream/comparator/comparator.py \
+            --guard upstream/guard/restore_guard.py --output "$RUNNER_TEMP/demo"
+      - name: Upload four Markdown receipts and JSON verdicts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: two-site-approval-decisions
+          path: ${{ runner.temp }}/demo/reports/
+          if-no-files-found: error

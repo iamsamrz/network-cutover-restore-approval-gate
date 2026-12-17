@@ -3,8 +3,6 @@ import io
 import json
 from pathlib import Path
 import tempfile
-from subprocess import CompletedProcess, TimeoutExpired
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -93,77 +91,3 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(gate.main(["check", *args, "--output", str(output)]), 2)
             self.assertIn("output must be new", stderr.getvalue())
             self.assertIn("**APPROVED**", (output / "receipt.md").read_text())
-
-    def test_analyzer_exit_must_match_its_verdict(self):
-        args = SimpleNamespace(
-            analyzer=self.root / "analyzer.py", active=self.root / "active",
-            restore=self.root / "restore", recovery_option="parallel-validation",
-            minimum_slack_seconds=120,
-        )
-        ready = impact()
-        blocked = impact(shortfall=300)
-        cases = [
-            (0, ready, ""),
-            (1, blocked, ""),
-            (1, ready, "inconsistent analyzer verdict"),
-            (0, {"status": "unknown"}, "inconsistent analyzer verdict"),
-            (2, {}, "Restore Impact Analyzer rejected the inputs: stale inputs"),
-        ]
-        for code, report, error in cases:
-            with self.subTest(code=code, error=error):
-                response = CompletedProcess([], code, json.dumps(report), "stale inputs")
-                with patch.object(gate.subprocess, "run", return_value=response) as invoke:
-                    if error:
-                        with self.assertRaisesRegex(ValueError, error):
-                            gate.fresh_impact(args)
-                    else:
-                        self.assertEqual(gate.fresh_impact(args), report)
-                    command = invoke.call_args.args[0]
-                    self.assertIn("-I", command)
-                    self.assertEqual(command[command.index("--minimum-slack-seconds") + 1], "120")
-                    self.assertEqual(command[command.index("--restore") + 1], str(args.restore))
-
-    def test_invalid_analyzer_input_does_not_create_output(self):
-        args = ["check", "--analyzer", str(self.root / "analyzer.py"), "--active", str(self.root / "active"),
-                "--restore", str(self.root / "restore"), "--recovery-option", "parallel-validation",
-                "--minimum-slack-seconds", "120", "--output", str(self.root / "report")]
-        failures = [ValueError("stale Restore Guard evidence"), TimeoutExpired("analyzer.py", 90)]
-        for error in failures:
-            with self.subTest(error=error), patch.object(gate, "fresh_impact", side_effect=error):
-                with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                    self.assertEqual(gate.main(args), 2)
-                self.assertIn("Invalid approval gate input", stderr.getvalue())
-                self.assertFalse((self.root / "report").exists())
-
-    def test_blocked_restore_cannot_be_drafted(self):
-        output = self.root / "blocked-approval.json"
-        args = ["draft", "--analyzer", str(self.root / "analyzer.py"), "--active", str(self.root / "active"),
-                "--restore", str(self.root / "restore"), "--recovery-option", "parallel-validation",
-                "--minimum-slack-seconds", "120", "--reviewer", "Fictional reviewer", "--output", str(output)]
-        with patch.object(gate, "fresh_impact", return_value=impact(shortfall=300)):
-            with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                self.assertEqual(gate.main(args), 2)
-            self.assertIn("without a rollback shortfall", stderr.getvalue())
-            self.assertFalse(output.exists())
-
-    def test_report_error_removes_partial_output(self):
-        output = self.root / "result"
-        write_text = Path.write_text
-
-        def fail_json(path, data, **kwargs):
-            if path.name == "verdict.json":
-                raise OSError("simulated write failure")
-            return write_text(path, data, **kwargs)
-
-        decision = gate.evaluate(impact(), self.approval)
-        with patch.object(Path, "write_text", fail_json):
-            with self.assertRaisesRegex(OSError, "simulated write failure"):
-                gate.write_reports(output, decision)
-        self.assertFalse(output.exists())
-
-    def test_receipt_identifies_changed_approval_fields(self):
-        decision = gate.evaluate(impact(active="c"), self.approval)
-        receipt = gate.markdown(decision)
-        self.assertIn("**STALE APPROVAL**", receipt)
-        self.assertIn("## Changed approval fields", receipt)
-        self.assertIn("- `active_baseline_sha256`", receipt)

@@ -44,4 +44,13 @@ Approval files are unsigned. Keep them in a trusted review workflow and run with
 
 Run local unit tests with `python3 -m unittest discover -s tests -v`. GitHub Actions runs them on Python 3.9 and 3.14 and uploads all eight two-site demo reports. The demo driver lives in [examples/two_site.py](examples/two_site.py).
 
+CI requires at least 95% combined line and branch coverage for the gate. To check it locally with Python 3.14:
+
+```bash
+python -m pip install coverage==7.15.4
+python -m coverage run --branch --source=gate -m unittest discover -s tests -v
+python -m coverage json -o coverage.json
+python -c 'import json; raise SystemExit(json.load(open("coverage.json"))["totals"]["percent_covered"] < 95)'
+```
+
 [Changelog](CHANGELOG.md)
